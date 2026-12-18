@@ -58,6 +58,19 @@ type historicalINRResponseDTO struct {
 	DailyValues   []dailyHistoricalINRDTO `json:"daily_values"`
 }
 
+type todayStockShareDTO struct {
+	StockSymbol string `json:"stock_symbol"`
+	TotalShares string `json:"total_shares"`
+}
+
+type statsResponseDTO struct {
+	UserID              string               `json:"user_id"`
+	Date                string               `json:"date"`
+	Timezone            string               `json:"timezone"`
+	TodaySharesBySymbol []todayStockShareDTO `json:"today_shares_by_symbol"`
+	CurrentPortfolioINR string               `json:"current_portfolio_inr"`
+}
+
 func (h *PortfolioHandler) GetTodayStocks(c *gin.Context) {
 	userID, ok := h.validatePortfolioRequest(c)
 	if !ok {
@@ -88,9 +101,19 @@ func (h *PortfolioHandler) GetHistoricalINR(c *gin.Context) {
 	c.JSON(http.StatusOK, mapHistoricalINRResponse(res))
 }
 
-// GetStats is a placeholder handler for GET /stats/:userId.
 func (h *PortfolioHandler) GetStats(c *gin.Context) {
-	respondNotImplemented(c, "stats")
+	userID, ok := h.validatePortfolioRequest(c)
+	if !ok {
+		return
+	}
+
+	res, err := h.portfolioService.GetStats(c.Request.Context(), userID)
+	if err != nil {
+		respondError(c, h.log, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, mapStatsResponse(res))
 }
 
 // GetPortfolio is a placeholder handler for GET /portfolio/:userId.
@@ -151,6 +174,24 @@ func mapHistoricalINRResponse(res service.HistoricalINRResult) historicalINRResp
 		Timezone:      res.Timezone,
 		TotalINRValue: models.FormatINR(res.TotalINRValue),
 		DailyValues:   daily,
+	}
+}
+
+func mapStatsResponse(res service.StatsResult) statsResponseDTO {
+	bySymbol := make([]todayStockShareDTO, 0, len(res.TodaySharesBySymbol))
+	for _, s := range res.TodaySharesBySymbol {
+		bySymbol = append(bySymbol, todayStockShareDTO{
+			StockSymbol: s.StockSymbol,
+			TotalShares: models.FormatShares(s.TotalShares),
+		})
+	}
+
+	return statsResponseDTO{
+		UserID:              res.UserID,
+		Date:                res.Date,
+		Timezone:            res.Timezone,
+		TodaySharesBySymbol: bySymbol,
+		CurrentPortfolioINR: models.FormatINR(res.CurrentPortfolioINR),
 	}
 }
 

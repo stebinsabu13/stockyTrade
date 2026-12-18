@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/stebinsabu13/stockyTrade/internal/logger"
@@ -27,6 +28,36 @@ func (r *RewardRepo) GetStockBySymbol(ctx context.Context, tx *gorm.DB, symbol s
 		return models.Stock{}, fmt.Errorf("fetch stock %q: %w", symbol, err)
 	}
 	return stock, nil
+}
+
+func (r *RewardRepo) GetStocksBySymbols(ctx context.Context, db *gorm.DB, symbols []string) (map[string]models.Stock, error) {
+	seen := make(map[string]struct{}, len(symbols))
+	unique := make([]string, 0, len(symbols))
+	for _, s := range symbols {
+		norm := strings.ToUpper(strings.TrimSpace(s))
+		if norm == "" {
+			continue
+		}
+		if _, ok := seen[norm]; !ok {
+			seen[norm] = struct{}{}
+			unique = append(unique, norm)
+		}
+	}
+
+	result := make(map[string]models.Stock, len(unique))
+	if len(unique) == 0 {
+		return result, nil
+	}
+
+	var stocks []models.Stock
+	if err := db.WithContext(ctx).Where("symbol IN ?", unique).Find(&stocks).Error; err != nil {
+		return nil, fmt.Errorf("fetch stocks by symbols: %w", err)
+	}
+
+	for _, stock := range stocks {
+		result[strings.ToUpper(strings.TrimSpace(stock.Symbol))] = stock
+	}
+	return result, nil
 }
 
 func (r *RewardRepo) FindByIdempotencyKey(ctx context.Context, db *gorm.DB, key string) (models.RewardEvent, bool, error) {

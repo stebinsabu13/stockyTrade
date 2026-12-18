@@ -22,7 +22,6 @@ type PortfolioService struct {
 	holdingRepo *repository.HoldingRepo
 }
 
-// TodayStocksResult holds all stock reward events granted to a user on the current calendar day.
 type TodayStocksResult struct {
 	UserID   string               `json:"user_id"`
 	Date     string               `json:"date"`
@@ -30,20 +29,31 @@ type TodayStocksResult struct {
 	Rewards  []models.RewardEvent `json:"rewards"`
 }
 
-// DailyHistoricalINR summarizes the INR value of a user's stock rewards for a single past calendar day.
 type DailyHistoricalINR struct {
 	Date        string          `json:"date"`
 	INRValue    decimal.Decimal `json:"inr_value"`
 	RewardCount int             `json:"reward_count"`
 }
 
-// HistoricalINRResult holds the total and per-day INR valuation of all past stock rewards up to yesterday.
 type HistoricalINRResult struct {
 	UserID        string               `json:"user_id"`
 	UpToDate      string               `json:"up_to_date"`
 	Timezone      string               `json:"timezone"`
 	TotalINRValue decimal.Decimal      `json:"total_inr_value"`
 	DailyValues   []DailyHistoricalINR `json:"daily_values"`
+}
+
+type TodayStockShareTotal struct {
+	StockSymbol string          `json:"stock_symbol"`
+	TotalShares decimal.Decimal `json:"total_shares"`
+}
+
+type StatsResult struct {
+	UserID              string                 `json:"user_id"`
+	Date                string                 `json:"date"`
+	Timezone            string                 `json:"timezone"`
+	TodaySharesBySymbol []TodayStockShareTotal `json:"today_shares_by_symbol"`
+	CurrentPortfolioINR decimal.Decimal        `json:"current_portfolio_inr"`
 }
 
 func NewPortfolioService(
@@ -60,7 +70,6 @@ func NewPortfolioService(
 	}
 }
 
-// GetTodayStocks returns all stock reward events recorded for userID during today in the configured timezone.
 func (s *PortfolioService) GetTodayStocks(ctx context.Context, userID string) (TodayStocksResult, error) {
 	trimmedUserID, err := s.validateUserQuery(userID)
 	if err != nil {
@@ -122,6 +131,49 @@ func (s *PortfolioService) GetHistoricalINR(ctx context.Context, userID string) 
 	}, nil
 }
 
+func (s *PortfolioService) GetStats(ctx context.Context, userID string) (StatsResult, error) {
+	trimmedUserID, err := s.validateUserQuery(userID)
+	if err != nil {
+		return StatsResult{}, err
+	}
+	if s.holdingRepo == nil {
+		return StatsResult{}, fmt.Errorf("holding repository is not configured")
+	}
+
+	loc := s.location()
+	now := time.Now().In(loc)
+	startOfToday, endOfToday := dayBounds(now)
+
+	todayEvents, err := s.rewardRepo.ListByUserAndTimeRange(ctx, s.pool, trimmedUserID, startOfToday, endOfToday)
+	if err != nil {
+		return StatsResult{}, err
+	}
+
+	holdings, err := s.holdingRepo.ListByUser(ctx, s.pool, trimmedUserID)
+	if err != nil {
+		return StatsResult{}, err
+	}
+
+	symbols := collectPositiveHoldingSymbols(holdings)
+	stocksBySymbol, err := s.rewardRepo.GetStocksBySymbols(ctx, s.pool, symbols)
+	if err != nil {
+		return StatsResult{}, err
+	}
+
+	portfolioINR, err := calculatePortfolioINRValue(holdings, stocksBySymbol)
+	if err != nil {
+		return StatsResult{}, err
+	}
+
+	return StatsResult{
+		UserID:              trimmedUserID,
+		Date:                startOfToday.Format("2006-01-02"),
+		Timezone:            loc.String(),
+		TodaySharesBySymbol: aggregateTodaySharesBySymbol(todayEvents),
+		CurrentPortfolioINR: portfolioINR,
+	}, nil
+}
+
 func (s *PortfolioService) validateUserQuery(userID string) (string, error) {
 	if s.pool == nil || s.rewardRepo == nil {
 		return "", fmt.Errorf("portfolio service dependencies are not fully initialized")
@@ -178,6 +230,70 @@ func aggregateHistoricalINR(
 	})
 
 	return daily, totalINR, nil
+}
+
+func aggregateTodaySharesBySymbol(events []models.RewardEvent) []TodayStockShareTotal {
+	totals := make(map[string]decimal.Decimal)
+	for _, event := range events {
+		symbol := strings.ToUpper(strings.TrimSpace(event.StockSymbol))
+		if symbol == "" {
+			continue
+		}
+		shares := models.RoundShares(event.Shares)
+		if !shares.IsPositive() {
+			continue
+		}
+		totals[symbol] = models.RoundShares(totals[symbol].Add(shares))
+	}
+
+	grouped := make([]TodayStockShareTotal, 0, len(totals))
+	for symbol, totalShares := range totals {
+		grouped = append(grouped, TodayStockShareTotal{
+			StockSymbol: symbol,
+			TotalShares: totalShares,
+		})
+	}
+	sort.Slice(grouped, func(i, j int) bool {
+		return grouped[i].StockSymbol < grouped[j].StockSymbol
+	})
+	return grouped
+}
+
+func collectPositiveHoldingSymbols(holdings []models.UserHolding) []string {
+	symbols := make([]string, 0, len(holdings))
+	for _, holding := range holdings {
+		if models.RoundShares(holding.Shares).IsPositive() {
+			symbols = append(symbols, holding.StockSymbol)
+		}
+	}
+	return symbols
+}
+
+func calculatePortfolioINRValue(
+	holdings []models.UserHolding,
+	stocksBySymbol map[string]models.Stock,
+) (decimal.Decimal, error) {
+	totalINR := models.RoundINR(decimal.Zero)
+	for _, holding := range holdings {
+		shares := models.RoundShares(holding.Shares)
+		if !shares.IsPositive() {
+			continue
+		}
+
+		symbol := strings.ToUpper(strings.TrimSpace(holding.StockSymbol))
+		stock, ok := stocksBySymbol[symbol]
+		if !ok || stock.Price <= 0 {
+			return decimal.Zero, fmt.Errorf(
+				"%w: stock price unavailable for %s",
+				logger.ErrPriceUnavailable,
+				holding.StockSymbol,
+			)
+		}
+
+		holdingINR := models.RoundINR(shares.Mul(decimal.NewFromFloat(stock.Price)))
+		totalINR = models.RoundINR(totalINR.Add(holdingINR))
+	}
+	return totalINR, nil
 }
 
 func (s *PortfolioService) location() *time.Location {

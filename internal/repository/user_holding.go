@@ -63,3 +63,15 @@ func (r *HoldingRepo) AddShares(
 
 	return holding, nil
 }
+
+func (r *HoldingRepo) ListByUser(ctx context.Context, db *gorm.DB, userID string) ([]models.UserHolding, error) {
+	var holdings []models.UserHolding
+	err := db.WithContext(ctx).
+		Where("user_id = ?", userID).
+		Order("stock_symbol ASC").
+		Find(&holdings).Error
+	if err != nil {
+		return nil, fmt.Errorf("list user holdings for %q: %w", userID, err)
+	}
+	return holdings, nil
+}
