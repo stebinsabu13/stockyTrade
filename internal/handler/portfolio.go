@@ -71,6 +71,22 @@ type statsResponseDTO struct {
 	CurrentPortfolioINR string               `json:"current_portfolio_inr"`
 }
 
+type portfolioHoldingDTO struct {
+	StockSymbol     string    `json:"stock_symbol"`
+	Shares          string    `json:"shares"`
+	CurrentPriceINR string    `json:"current_price_inr"`
+	CurrentValueINR string    `json:"current_value_inr"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+type portfolioResponseDTO struct {
+	UserID            string                `json:"user_id"`
+	Timezone          string                `json:"timezone"`
+	Count             int                   `json:"count"`
+	TotalPortfolioINR string                `json:"total_portfolio_inr"`
+	Holdings          []portfolioHoldingDTO `json:"holdings"`
+}
+
 func (h *PortfolioHandler) GetTodayStocks(c *gin.Context) {
 	userID, ok := h.validatePortfolioRequest(c)
 	if !ok {
@@ -116,9 +132,19 @@ func (h *PortfolioHandler) GetStats(c *gin.Context) {
 	c.JSON(http.StatusOK, mapStatsResponse(res))
 }
 
-// GetPortfolio is a placeholder handler for GET /portfolio/:userId.
 func (h *PortfolioHandler) GetPortfolio(c *gin.Context) {
-	respondNotImplemented(c, "portfolio")
+	userID, ok := h.validatePortfolioRequest(c)
+	if !ok {
+		return
+	}
+
+	res, err := h.portfolioService.GetPortfolio(c.Request.Context(), userID)
+	if err != nil {
+		respondError(c, h.log, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, mapPortfolioResponse(res))
 }
 
 func (h *PortfolioHandler) validatePortfolioRequest(c *gin.Context) (string, bool) {
@@ -195,11 +221,23 @@ func mapStatsResponse(res service.StatsResult) statsResponseDTO {
 	}
 }
 
-func respondNotImplemented(c *gin.Context, endpoint string) {
-	reqID, _ := c.Get(logger.RequestIDKey)
-	c.JSON(http.StatusNotImplemented, gin.H{
-		"error":      "not_implemented",
-		"message":    fmt.Sprintf("%s endpoint is not implemented yet", endpoint),
-		"request_id": reqID,
-	})
+func mapPortfolioResponse(res service.PortfolioResult) portfolioResponseDTO {
+	holdings := make([]portfolioHoldingDTO, 0, len(res.Holdings))
+	for _, h := range res.Holdings {
+		holdings = append(holdings, portfolioHoldingDTO{
+			StockSymbol:     h.StockSymbol,
+			Shares:          models.FormatShares(h.Shares),
+			CurrentPriceINR: models.FormatINR(h.CurrentPriceINR),
+			CurrentValueINR: models.FormatINR(h.CurrentValueINR),
+			UpdatedAt:       h.UpdatedAt,
+		})
+	}
+
+	return portfolioResponseDTO{
+		UserID:            res.UserID,
+		Timezone:          res.Timezone,
+		Count:             len(holdings),
+		TotalPortfolioINR: models.FormatINR(res.TotalPortfolioINR),
+		Holdings:          holdings,
+	}
 }

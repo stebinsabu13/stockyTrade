@@ -56,6 +56,21 @@ type StatsResult struct {
 	CurrentPortfolioINR decimal.Decimal        `json:"current_portfolio_inr"`
 }
 
+type PortfolioHolding struct {
+	StockSymbol     string          `json:"stock_symbol"`
+	Shares          decimal.Decimal `json:"shares"`
+	CurrentPriceINR decimal.Decimal `json:"current_price_inr"`
+	CurrentValueINR decimal.Decimal `json:"current_value_inr"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+type PortfolioResult struct {
+	UserID            string             `json:"user_id"`
+	Timezone          string             `json:"timezone"`
+	Holdings          []PortfolioHolding `json:"holdings"`
+	TotalPortfolioINR decimal.Decimal    `json:"total_portfolio_inr"`
+}
+
 func NewPortfolioService(
 	pool *gorm.DB,
 	cfg *config.Config,
@@ -136,9 +151,6 @@ func (s *PortfolioService) GetStats(ctx context.Context, userID string) (StatsRe
 	if err != nil {
 		return StatsResult{}, err
 	}
-	if s.holdingRepo == nil {
-		return StatsResult{}, fmt.Errorf("holding repository is not configured")
-	}
 
 	loc := s.location()
 	now := time.Now().In(loc)
@@ -149,18 +161,7 @@ func (s *PortfolioService) GetStats(ctx context.Context, userID string) (StatsRe
 		return StatsResult{}, err
 	}
 
-	holdings, err := s.holdingRepo.ListByUser(ctx, s.pool, trimmedUserID)
-	if err != nil {
-		return StatsResult{}, err
-	}
-
-	symbols := collectPositiveHoldingSymbols(holdings)
-	stocksBySymbol, err := s.rewardRepo.GetStocksBySymbols(ctx, s.pool, symbols)
-	if err != nil {
-		return StatsResult{}, err
-	}
-
-	portfolioINR, err := calculatePortfolioINRValue(holdings, stocksBySymbol)
+	_, portfolioINR, err := s.loadValuedPortfolio(ctx, trimmedUserID, loc)
 	if err != nil {
 		return StatsResult{}, err
 	}
@@ -172,6 +173,49 @@ func (s *PortfolioService) GetStats(ctx context.Context, userID string) (StatsRe
 		TodaySharesBySymbol: aggregateTodaySharesBySymbol(todayEvents),
 		CurrentPortfolioINR: portfolioINR,
 	}, nil
+}
+
+func (s *PortfolioService) GetPortfolio(ctx context.Context, userID string) (PortfolioResult, error) {
+	trimmedUserID, err := s.validateUserQuery(userID)
+	if err != nil {
+		return PortfolioResult{}, err
+	}
+
+	loc := s.location()
+	valuedHoldings, totalINR, err := s.loadValuedPortfolio(ctx, trimmedUserID, loc)
+	if err != nil {
+		return PortfolioResult{}, err
+	}
+
+	return PortfolioResult{
+		UserID:            trimmedUserID,
+		Timezone:          loc.String(),
+		Holdings:          valuedHoldings,
+		TotalPortfolioINR: totalINR,
+	}, nil
+}
+
+func (s *PortfolioService) loadValuedPortfolio(
+	ctx context.Context,
+	userID string,
+	loc *time.Location,
+) ([]PortfolioHolding, decimal.Decimal, error) {
+	if s.holdingRepo == nil {
+		return nil, decimal.Zero, fmt.Errorf("holding repository is not configured")
+	}
+
+	holdings, err := s.holdingRepo.ListByUser(ctx, s.pool, userID)
+	if err != nil {
+		return nil, decimal.Zero, err
+	}
+
+	symbols := collectPositiveHoldingSymbols(holdings)
+	stocksBySymbol, err := s.rewardRepo.GetStocksBySymbols(ctx, s.pool, symbols)
+	if err != nil {
+		return nil, decimal.Zero, err
+	}
+
+	return buildPortfolioValuation(holdings, stocksBySymbol, loc)
 }
 
 func (s *PortfolioService) validateUserQuery(userID string) (string, error) {
@@ -269,11 +313,18 @@ func collectPositiveHoldingSymbols(holdings []models.UserHolding) []string {
 	return symbols
 }
 
-func calculatePortfolioINRValue(
+func buildPortfolioValuation(
 	holdings []models.UserHolding,
 	stocksBySymbol map[string]models.Stock,
-) (decimal.Decimal, error) {
+	loc *time.Location,
+) ([]PortfolioHolding, decimal.Decimal, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+
+	valued := make([]PortfolioHolding, 0, len(holdings))
 	totalINR := models.RoundINR(decimal.Zero)
+
 	for _, holding := range holdings {
 		shares := models.RoundShares(holding.Shares)
 		if !shares.IsPositive() {
@@ -283,17 +334,31 @@ func calculatePortfolioINRValue(
 		symbol := strings.ToUpper(strings.TrimSpace(holding.StockSymbol))
 		stock, ok := stocksBySymbol[symbol]
 		if !ok || stock.Price <= 0 {
-			return decimal.Zero, fmt.Errorf(
+			return nil, decimal.Zero, fmt.Errorf(
 				"%w: stock price unavailable for %s",
 				logger.ErrPriceUnavailable,
 				holding.StockSymbol,
 			)
 		}
 
-		holdingINR := models.RoundINR(shares.Mul(decimal.NewFromFloat(stock.Price)))
-		totalINR = models.RoundINR(totalINR.Add(holdingINR))
+		rawPrice := decimal.NewFromFloat(stock.Price)
+		valueINR := models.RoundINR(shares.Mul(rawPrice))
+
+		valued = append(valued, PortfolioHolding{
+			StockSymbol:     symbol,
+			Shares:          shares,
+			CurrentPriceINR: models.RoundINR(rawPrice),
+			CurrentValueINR: valueINR,
+			UpdatedAt:       holding.UpdatedAt.In(loc),
+		})
+		totalINR = models.RoundINR(totalINR.Add(valueINR))
 	}
-	return totalINR, nil
+
+	sort.Slice(valued, func(i, j int) bool {
+		return valued[i].StockSymbol < valued[j].StockSymbol
+	})
+
+	return valued, totalINR, nil
 }
 
 func (s *PortfolioService) location() *time.Location {
