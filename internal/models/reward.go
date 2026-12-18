@@ -27,9 +27,10 @@ type RewardEvent struct {
 }
 
 type Stock struct {
-	ID     uint    `gorm:"primaryKey;autoIncrement:true;column:id"`
-	Symbol string  `gorm:"column:symbol;uniqueIndex;not null"`
-	Price  float64 `gorm:"column:price;not null"`
+	ID        uint      `gorm:"primaryKey;autoIncrement:true;column:id"`
+	Symbol    string    `gorm:"column:symbol;uniqueIndex;not null"`
+	Price     float64   `gorm:"column:price;not null"`
+	UpdatedAt time.Time `gorm:"column:updated_at;not null"`
 }
 
 type DoubleEntryLedger struct {

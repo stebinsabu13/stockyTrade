@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/stebinsabu13/stockyTrade/internal/logger"
 	"github.com/stebinsabu13/stockyTrade/internal/repository"
 	"github.com/stebinsabu13/stockyTrade/internal/service"
+	"github.com/stebinsabu13/stockyTrade/internal/worker"
 )
 
 func main() {
@@ -40,15 +42,32 @@ func main() {
 	rewardRepo := repository.NewRewardRepo()
 	holdingRepo := repository.NewHoldingRepo()
 	ledgerRepo := repository.NewLedgerRepo()
+	stockRepo := repository.NewStockRepo()
 
 	ledgerService := service.NewLedgerService(ledgerRepo)
 	rewardService := service.NewRewardService(db, cfg, rewardRepo, holdingRepo, ledgerService)
 	portfolioService := service.NewPortfolioService(db, cfg, rewardRepo, holdingRepo)
 
+	priceProvider := service.NewRandomPriceProvider(cfg.PriceJitterPct)
+	priceSyncService := service.NewPriceSyncService(db, cfg, stockRepo, priceProvider, log)
+	priceSyncWorker := worker.NewPriceSyncWorker(
+		priceSyncService,
+		cfg.PriceRefreshInterval,
+		cfg.PriceSyncOnStartup,
+		log,
+	)
+
+	var workerWG sync.WaitGroup
+	workerWG.Add(1)
+	go func() {
+		defer workerWG.Done()
+		priceSyncWorker.Start(rootCtx)
+	}()
+
 	// HTTP Router
-	router := handler.NewRouter(log,handler.Handlers{
-		Reward:    handler.NewRewardHandler(rewardService,log),
-		Portfolio: handler.NewPortfolioHandler(portfolioService,log),
+	router := handler.NewRouter(log, handler.Handlers{
+		Reward:    handler.NewRewardHandler(rewardService, log),
+		Portfolio: handler.NewPortfolioHandler(portfolioService, log),
 	})
 
 	srv := &http.Server{
@@ -72,5 +91,6 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.WithError(err).Error("forced HTTP server shutdown")
 	}
+	workerWG.Wait()
 	log.Info("Stocky service shutdown complete")
 }
