@@ -44,15 +44,23 @@ type todayStocksResponseDTO struct {
 	Rewards  []todayStockRewardDTO `json:"rewards"`
 }
 
-func (h *PortfolioHandler) GetTodayStocks(c *gin.Context) {
-	if h.portfolioService == nil {
-		respondError(c, h.log, fmt.Errorf("portfolio service is not configured"))
-		return
-	}
+type dailyHistoricalINRDTO struct {
+	Date        string `json:"date"`
+	INRValue    string `json:"inr_value"`
+	RewardCount int    `json:"reward_count"`
+}
 
-	userID := strings.TrimSpace(c.Param("userId"))
-	if userID == "" {
-		respondError(c, h.log, fmt.Errorf("%w: userId path parameter is required", logger.ErrInvalidInput))
+type historicalINRResponseDTO struct {
+	UserID        string                  `json:"user_id"`
+	UpToDate      string                  `json:"up_to_date"`
+	Timezone      string                  `json:"timezone"`
+	TotalINRValue string                  `json:"total_inr_value"`
+	DailyValues   []dailyHistoricalINRDTO `json:"daily_values"`
+}
+
+func (h *PortfolioHandler) GetTodayStocks(c *gin.Context) {
+	userID, ok := h.validatePortfolioRequest(c)
+	if !ok {
 		return
 	}
 
@@ -65,9 +73,19 @@ func (h *PortfolioHandler) GetTodayStocks(c *gin.Context) {
 	c.JSON(http.StatusOK, mapTodayStocksResponse(res))
 }
 
-// GetHistoricalINR is a placeholder handler for GET /historical-inr/:userId.
 func (h *PortfolioHandler) GetHistoricalINR(c *gin.Context) {
-	respondNotImplemented(c, "historical-inr")
+	userID, ok := h.validatePortfolioRequest(c)
+	if !ok {
+		return
+	}
+
+	res, err := h.portfolioService.GetHistoricalINR(c.Request.Context(), userID)
+	if err != nil {
+		respondError(c, h.log, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, mapHistoricalINRResponse(res))
 }
 
 // GetStats is a placeholder handler for GET /stats/:userId.
@@ -78,6 +96,20 @@ func (h *PortfolioHandler) GetStats(c *gin.Context) {
 // GetPortfolio is a placeholder handler for GET /portfolio/:userId.
 func (h *PortfolioHandler) GetPortfolio(c *gin.Context) {
 	respondNotImplemented(c, "portfolio")
+}
+
+func (h *PortfolioHandler) validatePortfolioRequest(c *gin.Context) (string, bool) {
+	if h.portfolioService == nil {
+		respondError(c, h.log, fmt.Errorf("portfolio service is not configured"))
+		return "", false
+	}
+
+	userID := strings.TrimSpace(c.Param("userId"))
+	if userID == "" {
+		respondError(c, h.log, fmt.Errorf("%w: userId path parameter is required", logger.ErrInvalidInput))
+		return "", false
+	}
+	return userID, true
 }
 
 func mapTodayStocksResponse(res service.TodayStocksResult) todayStocksResponseDTO {
@@ -100,6 +132,25 @@ func mapTodayStocksResponse(res service.TodayStocksResult) todayStocksResponseDT
 		Timezone: res.Timezone,
 		Count:    len(rewards),
 		Rewards:  rewards,
+	}
+}
+
+func mapHistoricalINRResponse(res service.HistoricalINRResult) historicalINRResponseDTO {
+	daily := make([]dailyHistoricalINRDTO, 0, len(res.DailyValues))
+	for _, d := range res.DailyValues {
+		daily = append(daily, dailyHistoricalINRDTO{
+			Date:        d.Date,
+			INRValue:    models.FormatINR(d.INRValue),
+			RewardCount: d.RewardCount,
+		})
+	}
+
+	return historicalINRResponseDTO{
+		UserID:        res.UserID,
+		UpToDate:      res.UpToDate,
+		Timezone:      res.Timezone,
+		TotalINRValue: models.FormatINR(res.TotalINRValue),
+		DailyValues:   daily,
 	}
 }
 

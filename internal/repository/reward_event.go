@@ -48,7 +48,6 @@ func (r *RewardRepo) CreateRewardEvent(ctx context.Context, tx *gorm.DB, event *
 	return nil
 }
 
-// ListByUserAndTimeRange returns all reward events for a user within [startInclusive, endExclusive).
 func (r *RewardRepo) ListByUserAndTimeRange(
 	ctx context.Context,
 	db *gorm.DB,
@@ -67,7 +66,6 @@ func (r *RewardRepo) ListByUserAndTimeRange(
 	)
 }
 
-// ListByUserBefore returns all reward events for a user strictly before endExclusive.
 func (r *RewardRepo) ListByUserBefore(
 	ctx context.Context,
 	db *gorm.DB,
