@@ -1,7 +1,16 @@
 package handler
 
 import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gofrs/uuid"
 	"github.com/sirupsen/logrus"
+	"github.com/stebinsabu13/stockyTrade/internal/logger"
+	"github.com/stebinsabu13/stockyTrade/internal/models"
 	"github.com/stebinsabu13/stockyTrade/internal/service"
 )
 
@@ -15,4 +24,90 @@ func NewPortfolioHandler(portfolioService *service.PortfolioService, log *logrus
 		portfolioService: portfolioService,
 		log:              log,
 	}
+}
+
+type todayStockRewardDTO struct {
+	ID             uuid.UUID `json:"id"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	UserID         string    `json:"user_id"`
+	StockSymbol    string    `json:"stock_symbol"`
+	Shares         string    `json:"shares"`
+	RewardedAt     time.Time `json:"rewarded_at"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type todayStocksResponseDTO struct {
+	UserID   string                `json:"user_id"`
+	Date     string                `json:"date"`
+	Timezone string                `json:"timezone"`
+	Count    int                   `json:"count"`
+	Rewards  []todayStockRewardDTO `json:"rewards"`
+}
+
+func (h *PortfolioHandler) GetTodayStocks(c *gin.Context) {
+	if h.portfolioService == nil {
+		respondError(c, h.log, fmt.Errorf("portfolio service is not configured"))
+		return
+	}
+
+	userID := strings.TrimSpace(c.Param("userId"))
+	if userID == "" {
+		respondError(c, h.log, fmt.Errorf("%w: userId path parameter is required", logger.ErrInvalidInput))
+		return
+	}
+
+	res, err := h.portfolioService.GetTodayStocks(c.Request.Context(), userID)
+	if err != nil {
+		respondError(c, h.log, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, mapTodayStocksResponse(res))
+}
+
+// GetHistoricalINR is a placeholder handler for GET /historical-inr/:userId.
+func (h *PortfolioHandler) GetHistoricalINR(c *gin.Context) {
+	respondNotImplemented(c, "historical-inr")
+}
+
+// GetStats is a placeholder handler for GET /stats/:userId.
+func (h *PortfolioHandler) GetStats(c *gin.Context) {
+	respondNotImplemented(c, "stats")
+}
+
+// GetPortfolio is a placeholder handler for GET /portfolio/:userId.
+func (h *PortfolioHandler) GetPortfolio(c *gin.Context) {
+	respondNotImplemented(c, "portfolio")
+}
+
+func mapTodayStocksResponse(res service.TodayStocksResult) todayStocksResponseDTO {
+	rewards := make([]todayStockRewardDTO, 0, len(res.Rewards))
+	for _, r := range res.Rewards {
+		rewards = append(rewards, todayStockRewardDTO{
+			ID:             r.ID,
+			IdempotencyKey: r.IdempotencyKey,
+			UserID:         r.UserID,
+			StockSymbol:    r.StockSymbol,
+			Shares:         models.FormatShares(r.Shares),
+			RewardedAt:     r.RewardedAt,
+			CreatedAt:      r.CreatedAt,
+		})
+	}
+
+	return todayStocksResponseDTO{
+		UserID:   res.UserID,
+		Date:     res.Date,
+		Timezone: res.Timezone,
+		Count:    len(rewards),
+		Rewards:  rewards,
+	}
+}
+
+func respondNotImplemented(c *gin.Context, endpoint string) {
+	reqID, _ := c.Get(logger.RequestIDKey)
+	c.JSON(http.StatusNotImplemented, gin.H{
+		"error":      "not_implemented",
+		"message":    fmt.Sprintf("%s endpoint is not implemented yet", endpoint),
+		"request_id": reqID,
+	})
 }
