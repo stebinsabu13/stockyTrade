@@ -1,0 +1,113 @@
+{
+	"info": {
+		"_postman_id": "0a13e12b-8398-4c7f-9ed7-b295a3824e05",
+		"name": "stockyTrade",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "27085177"
+	},
+	"item": [
+		{
+			"name": "reward",
+			"request": {
+				"method": "POST",
+				"header": [],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"idempotency_key\": \"reward-2026-12-18-002\",\n    \"user_id\": \"user_45\",\n    \"stock_symbol\": \"HDFCBANK\",\n    \"shares\": \"1.000000\",\n    \"reward_type\": \"REFERRAL\"\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
+				"url": {
+					"raw": "localhost:8080/reward",
+					"host": [
+						"localhost"
+					],
+					"port": "8080",
+					"path": [
+						"reward"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "today stock",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "localhost:8080/today-stocks/user_45",
+					"host": [
+						"localhost"
+					],
+					"port": "8080",
+					"path": [
+						"today-stocks",
+						"user_45"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "historical inr",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "localhost:8080/historical-inr/user_45",
+					"host": [
+						"localhost"
+					],
+					"port": "8080",
+					"path": [
+						"historical-inr",
+						"user_45"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "user stats",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "localhost:8080/stats/user_45",
+					"host": [
+						"localhost"
+					],
+					"port": "8080",
+					"path": [
+						"stats",
+						"user_45"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "portfolio",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "localhost:8080/portfolio/user_45",
+					"host": [
+						"localhost"
+					],
+					"port": "8080",
+					"path": [
+						"portfolio",
+						"user_45"
+					]
+				}
+			},
+			"response": []
+		}
+	]
+}
