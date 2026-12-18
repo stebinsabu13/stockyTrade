@@ -34,11 +34,8 @@ type RandomPriceProvider struct {
 	jitterPct float64
 }
 
+// NewRandomPriceProvider creates a RandomPriceProvider with jitterPct bounded to [0, 0.99].
 func NewRandomPriceProvider(jitterPct float64) *RandomPriceProvider {
-	return NewSeededRandomPriceProvider(jitterPct, rand.Uint64(), rand.Uint64())
-}
-
-func NewSeededRandomPriceProvider(jitterPct float64, seed1, seed2 uint64) *RandomPriceProvider {
 	if jitterPct < 0 {
 		jitterPct = 0
 	}
@@ -46,7 +43,7 @@ func NewSeededRandomPriceProvider(jitterPct float64, seed1, seed2 uint64) *Rando
 		jitterPct = 0.99
 	}
 	return &RandomPriceProvider{
-		rng:       rand.New(rand.NewPCG(seed1, seed2)),
+		rng:       rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())),
 		jitterPct: jitterPct,
 	}
 }

@@ -19,14 +19,6 @@ const (
 	priceSyncLockID         int64 = 78625002
 )
 
-// PriceSyncResult summarizes the outcome of a single stock price synchronization run.
-type PriceSyncResult struct {
-	UpdatedCount int
-	Skipped      bool
-	Duration     time.Duration
-	UpdatedAt    time.Time
-}
-
 // PriceSyncService refreshes tracked stock prices from a StockPriceProvider.
 type PriceSyncService struct {
 	pool      *gorm.DB
@@ -53,9 +45,9 @@ func NewPriceSyncService(
 }
 
 // SyncPrices fetches latest prices for all tracked stocks and updates them atomically.
-func (s *PriceSyncService) SyncPrices(ctx context.Context) (PriceSyncResult, error) {
+func (s *PriceSyncService) SyncPrices(ctx context.Context) error {
 	if s.pool == nil || s.stockRepo == nil || s.provider == nil {
-		return PriceSyncResult{}, fmt.Errorf("price sync service dependencies are not fully initialized")
+		return fmt.Errorf("price sync service dependencies are not fully initialized")
 	}
 
 	started := time.Now()
@@ -64,24 +56,20 @@ func (s *PriceSyncService) SyncPrices(ctx context.Context) (PriceSyncResult, err
 
 	stocks, err := s.stockRepo.ListAll(runCtx, s.pool)
 	if err != nil {
-		return PriceSyncResult{}, err
+		return err
 	}
 	if len(stocks) == 0 {
-		return PriceSyncResult{
-			UpdatedCount: 0,
-			Duration:     time.Since(started),
-			UpdatedAt:    s.now(),
-		}, nil
+		return nil
 	}
 
 	quotes, err := s.provider.FetchLatestPrices(runCtx, stocks)
 	if err != nil {
-		return PriceSyncResult{}, fmt.Errorf("fetch stock prices: %w", err)
+		return fmt.Errorf("fetch stock prices: %w", err)
 	}
 
 	updates, err := validatePriceQuotes(quotes)
 	if err != nil {
-		return PriceSyncResult{}, err
+		return err
 	}
 
 	now := s.now()
@@ -108,11 +96,11 @@ func (s *PriceSyncService) SyncPrices(ctx context.Context) (PriceSyncResult, err
 		return nil
 	})
 	if err != nil {
-		return PriceSyncResult{}, err
+		return err
 	}
 
-	duration := time.Since(started)
 	if s.log != nil {
+		duration := time.Since(started)
 		s.log.WithFields(logrus.Fields{
 			"updated_count": updatedCount,
 			"skipped":       skipped,
@@ -120,12 +108,7 @@ func (s *PriceSyncService) SyncPrices(ctx context.Context) (PriceSyncResult, err
 		}).Info("stock prices synchronized")
 	}
 
-	return PriceSyncResult{
-		UpdatedCount: updatedCount,
-		Skipped:      skipped,
-		Duration:     duration,
-		UpdatedAt:    now,
-	}, nil
+	return nil
 }
 
 func validatePriceQuotes(quotes []StockPriceQuote) ([]repository.StockPriceUpdate, error) {

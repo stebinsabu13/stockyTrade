@@ -5,12 +5,11 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
-	"github.com/stebinsabu13/stockyTrade/internal/service"
 )
 
 // PriceSyncer runs a single stock price synchronization pass.
 type PriceSyncer interface {
-	SyncPrices(ctx context.Context) (service.PriceSyncResult, error)
+	SyncPrices(ctx context.Context) error
 }
 
 // PriceSyncWorker periodically invokes a PriceSyncer until its context is cancelled.
@@ -72,7 +71,7 @@ func (w *PriceSyncWorker) runOnce(ctx context.Context) {
 		return
 	}
 
-	if _, err := w.syncer.SyncPrices(ctx); err != nil && ctx.Err() == nil && w.log != nil {
+	if err := w.syncer.SyncPrices(ctx); err != nil && ctx.Err() == nil && w.log != nil {
 		w.log.WithError(err).Error("scheduled stock price sync failed")
 	}
 }
